@@ -3,6 +3,7 @@
   hosts: hana
   become: true
   vars_files:
+    - "{{ playbook_dir }}/vars/tester_vars.yaml"
     - "{{ playbook_dir }}/vars/hana_vars.yaml"
   vars:
     tester_rsc: "rsc_SAPHanaCtl_{{ sap_hana_install_sid }}_HDB{{ sap_hana_install_instance_number }}"
@@ -10,6 +11,11 @@
     - name: Change the cluster configuration
       run_once: true
       block:
+        - name: Assert a known variant
+          ansible.builtin.assert:
+            that: tester_variant in ['conservative', 'progressive']
+            fail_msg: tester_variant must be 'conservative' or 'progressive', not '{{ tester_variant }}'
+
         - name: Get the HANA resource
           ansible.builtin.command:
             cmd: crm configure show {{ tester_rsc }}
@@ -37,10 +43,93 @@
           changed_when: tester_auto_register_set.rc == 0
           when: tester_auto_register.stdout != 'true'
 
-        - name: Wait for cluster to settle
+    # The progressive variant of SAPHanaSR-angi: the cluster fences a node
+    # when HANA fails on it. The tester cases '*_fencing' expect this variant.
+    - name: Set the progressive variant
+      when: tester_variant == 'progressive'
+      block:
+        - name: Get the cluster configuration
           ansible.builtin.command:
-            cmd: cs_wait_for_idle -s 5
+            cmd: crm configure show
+          register: tester_crm_config
           changed_when: false
+          run_once: true
+
+        # AWS clusters have the fencing action 'off'.
+        - name: Assert that the cluster starts a fenced node again
+          ansible.builtin.assert:
+            that: tester_crm_config.stdout is not search('(stonith|fencing)-action=off')
+            fail_msg: The progressive variant needs a cluster that starts a fenced node again. The fencing action of this cluster is 'off'
+          run_once: true
+
+        - name: Fence the node when the HANA monitor fails
+          ansible.builtin.command:
+            cmd: crm resource param {{ tester_rsc }} set ON_FAIL_ACTION fence
+          register: tester_on_fail_set
+          changed_when: tester_on_fail_set.rc == 0
+          when: tester_rsc_show.stdout is not search('ON_FAIL_ACTION="?fence')
+          run_once: true
+
+        # A fenced node must not join the cluster again before its fencing is
+        # complete and the other node is promoted. Thus pacemaker does not
+        # start at boot: a timer starts it after a delay. Clusters with SBD
+        # use SBD_DELAY_START for this.
+        - name: Delay the cluster start at boot
+          when: tester_crm_config.stdout is not search('stonith:(external/sbd|fence_sbd)')
+          block:
+            - name: Create the pacemaker start timer
+              ansible.builtin.copy:
+                dest: /etc/systemd/system/pacemaker.timer
+                mode: '0644'
+                content: |
+                  [Unit]
+                  Description=Start pacemaker.service with a delay after boot
+
+                  [Timer]
+                  OnBootSec={{ tester_start_delay }}
+                  Unit=pacemaker.service
+
+                  [Install]
+                  WantedBy=timers.target
+
+            - name: Enable the pacemaker start timer
+              ansible.builtin.systemd:
+                name: pacemaker.timer
+                daemon_reload: true
+                enabled: true
+
+            - name: Disable the direct cluster start at boot
+              ansible.builtin.systemd:
+                name: "{{ item }}"
+                enabled: false
+              loop:
+                - pacemaker.service
+                - corosync.service
+
+    # The deployment does not set an action for the susChkSrv hook. Without an
+    # action, HANA starts a lost indexserver again on the same node and there
+    # is no takeover. The tester cases expect the action of the variant.
+    - name: Set the action for a lost indexserver
+      community.general.ini_file:
+        path: /usr/sap/{{ sap_hana_install_sid }}/SYS/global/hdb/custom/config/global.ini
+        section: ha_dr_provider_suschksrv
+        option: action_on_lost
+        value: "{{ (tester_variant == 'progressive') | ternary('fence', 'stop') }}"
+        mode: '0644'
+      register: tester_action_on_lost
+
+    - name: Load the changed hook configuration
+      ansible.builtin.command:
+        cmd: su - {{ sap_hana_install_sid | lower }}adm -c 'hdbnsutil -reloadHADRProviders'
+      register: tester_hook_reload
+      changed_when: tester_hook_reload.rc == 0
+      when: tester_action_on_lost is changed
+
+    - name: Wait for cluster to settle
+      ansible.builtin.command:
+        cmd: cs_wait_for_idle -s 5
+      changed_when: false
+      run_once: true
 
 - name: SAPHanaSR-tester prepare - runner
   hosts: localhost

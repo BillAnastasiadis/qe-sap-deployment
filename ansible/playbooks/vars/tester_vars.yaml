@@ -11,8 +11,19 @@ tester_src_dir: /usr/local/src/SAPHanaSR
 # The properties file and all the result files are in this directory.
 tester_results_dir: /tmp/saphanasr-tester-results
 
+# The SAPHanaSR-angi configuration variant that the prepare playbook sets in
+# the cluster: conservative (the cluster stops HANA on a node when an
+# indexserver is lost) or progressive (the cluster fences a node when HANA
+# fails on that node).
+tester_variant: conservative
+# Progressive variant without SBD: the time between the boot of a node and
+# the start of pacemaker, in seconds.
+tester_start_delay: 180
+
 # The cases to run, in this sequence. Each case is a file
 # <tester_tests_dir>/<tester_suite>/<case>.json.
+# The default list is for the conservative variant. The progressive variant
+# needs the '*_fencing' cases, for example nop,kill_prim_inst_fencing.
 tester_tests_dir: /usr/share/SAPHanaSR-tester/json
 tester_suite: angi-ScaleUp
 tester_cases: nop,kill_secn_inst,kill_prim_inst,kill_secn_indexserver,kill_prim_indexserver,standby_secn_node,standby_prim_node

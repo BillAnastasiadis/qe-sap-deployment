@@ -571,6 +571,8 @@ Variables:
 * tester_git_ref
 * tester_src_dir
 * tester_results_dir
+* tester_variant
+* tester_start_delay
 
 Variable Sources:
 
@@ -588,6 +590,31 @@ SAPHanaController resource. The tester cases expect that the cluster
 registers the old primary after a takeover. The deployment sets this
 parameter to `false`. Thus, do not use a prepared cluster for tests that
 register the old primary manually.
+
+The variable `tester_variant` selects the
+[SAPHanaSR-angi configuration variant](https://www.suse.com/c/what-are-saphanasr-angi-configuration-variants)
+of the cluster:
+
+* `conservative` (default): the cluster stops HANA on a node when an
+  indexserver is lost on that node.
+* `progressive`: the cluster fences a node when HANA fails on that node. The
+  playbook does these steps:
+  * It sets `ON_FAIL_ACTION=fence` on the SAPHanaController resource.
+  * On a cluster without SBD, it disables the start of the cluster at boot.
+    A `pacemaker.timer` starts Pacemaker `tester_start_delay` seconds (default
+    `180`) after the boot. Thus a fenced node cannot join the cluster again
+    before the fencing is complete and the other node is promoted.
+
+For the two variants, the playbook sets `action_on_lost` for the `susChkSrv`
+hook in `global.ini` on each node: `stop` for the conservative variant and
+`fence` for the progressive variant. Then it loads the hook configuration
+again. HANA does not stop. The deployment does not set this option. Without
+it, HANA starts a lost indexserver again on the same node and there is no
+takeover.
+
+The progressive variant needs a cluster that starts a fenced node again. The
+playbook fails if the fencing action of the cluster is `off`, which is the
+configuration on AWS.
 
 On the runner, the playbook does these steps:
 
@@ -635,7 +662,8 @@ runner: the block in `/etc/hosts`, the entries in `~/.ssh/known_hosts` and
 the tester. Use the same `tester_install_method` as for the prepare
 playbook. The package `python3-paramiko` stays installed.
 
-The playbook does not change the cluster. `AUTOMATED_REGISTER` stays `true`.
+The playbook does not change the cluster. `AUTOMATED_REGISTER` stays `true`,
+and `action_on_lost` and the changes of the progressive variant stay.
 Run the playbook before the cluster is destroyed, because it gets the
 hostnames from the nodes.
 
@@ -665,7 +693,10 @@ This playbook runs SAPHanaSR-tester cases against the cluster. Run
 
 `tester_cases` is a list of case names with a comma between them. The
 playbook runs the cases in this sequence, one `SAPHanaSR-testCluster` call
-for each case. The default list has the cases that do not fence a node. A
+for each case. The default list has the cases that do not fence a node. It
+is for the conservative variant. For a cluster that was prepared with
+`tester_variant=progressive`, give the cases of that variant, for example
+`nop,kill_prim_inst_fencing`. A
 case that runs longer than `tester_case_timeout` seconds is stopped and
 failed. When `tester_stop_on_fail` is `true`, the playbook does not run the
 cases that come after a failed case.
