@@ -1,0 +1,150 @@
+---
+- name: SAPHanaSR-tester prepare - cluster
+  hosts: hana
+  become: true
+  vars_files:
+    - "{{ playbook_dir }}/vars/hana_vars.yaml"
+  vars:
+    tester_rsc: "rsc_SAPHanaCtl_{{ sap_hana_install_sid }}_HDB{{ sap_hana_install_instance_number }}"
+  tasks:
+    - name: Change the cluster configuration
+      run_once: true
+      block:
+        - name: Get the HANA resource
+          ansible.builtin.command:
+            cmd: crm configure show {{ tester_rsc }}
+          register: tester_rsc_show
+          changed_when: false
+
+        - name: Assert a SAPHanaSR-angi cluster with two nodes
+          ansible.builtin.assert:
+            that:
+              - "'ocf:suse:SAPHanaController' in tester_rsc_show.stdout"
+              - groups['hana'] | length == 2
+            fail_msg: The tester playbooks only support a SAPHanaSR-angi scale-up cluster with two nodes
+
+        - name: Get the automated registration parameter
+          ansible.builtin.command:
+            cmd: crm resource param {{ tester_rsc }} show AUTOMATED_REGISTER
+          register: tester_auto_register
+          changed_when: false
+
+        # The tester cases expect that the cluster registers the old primary.
+        - name: Enable the automated registration
+          ansible.builtin.command:
+            cmd: crm resource param {{ tester_rsc }} set AUTOMATED_REGISTER true
+          register: tester_auto_register_set
+          changed_when: tester_auto_register_set.rc == 0
+          when: tester_auto_register.stdout != 'true'
+
+        - name: Wait for cluster to settle
+          ansible.builtin.command:
+            cmd: cs_wait_for_idle -s 5
+          changed_when: false
+
+- name: SAPHanaSR-tester prepare - runner
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/vars/tester_vars.yaml"
+    - "{{ playbook_dir }}/vars/hana_vars.yaml"
+  vars:
+    tester_hana: "{{ sap_hana_install_sid }}_HDB{{ sap_hana_install_instance_number }}"
+    tester_properties:
+      sid: "{{ sap_hana_install_sid }}"
+      instNo: "{{ sap_hana_install_instance_number }}"
+      mstResource: "mst_SAPHanaCtl_{{ tester_hana }}"
+      clnResource: "cln_SAPHanaTpg_{{ tester_hana }}"
+  tasks:
+    # The tester starts with '#!/usr/bin/python3'. Thus paramiko must be a
+    # package of the system Python, not a module of a virtual environment.
+    - name: Install paramiko
+      become: true
+      community.general.zypper:
+        name: python3-paramiko
+      when: tester_install_method != 'none'
+
+    - name: Install the tester from the package
+      become: true
+      community.general.zypper:
+        name: SAPHanaSR-tester
+      when: tester_install_method == 'package'
+
+    - name: Install the tester from the source
+      become: true
+      when: tester_install_method == 'source'
+      block:
+        - name: Get the tester source
+          ansible.builtin.git:
+            repo: "{{ tester_git_repo }}"
+            dest: "{{ tester_src_dir }}"
+            version: "{{ tester_git_ref }}"
+          register: tester_checkout
+
+        # The tester only works from the paths of the package. This is the
+        # file layout of the '%install' section in SAPHanaSR-tester.spec.
+        - name: Copy the tester files to the paths of the package
+          ansible.builtin.shell:
+            cmd: |
+              set -e
+              install -d /usr/lib/SAPHanaSR-tester /usr/share/SAPHanaSR-tester
+              install -m 0755 tester/SAPHanaSR-* bin/cs_* bin/sct_* /usr/bin
+              install -m 0644 tester/saphana_sr_test.py lib/sct_* /usr/lib/SAPHanaSR-tester
+              cp -a json /usr/share/SAPHanaSR-tester
+            chdir: "{{ tester_src_dir }}/test"
+          register: tester_copy
+          changed_when: tester_copy.rc == 0
+          when: tester_checkout is changed
+
+    - name: Check that the tester is installed
+      ansible.builtin.command:
+        cmd: SAPHanaSR-testCluster --version
+      changed_when: false
+
+    - name: Get the paramiko version of the system Python
+      ansible.builtin.command:
+        cmd: /usr/bin/python3 -c "import paramiko; print(paramiko.__version__)"
+      register: tester_paramiko
+      changed_when: false
+
+    - name: Assert paramiko 3.4 or newer
+      ansible.builtin.assert:
+        that: tester_paramiko.stdout is version('3.4', '>=')
+        fail_msg: SAPHanaSR-tester needs paramiko 3.4 or newer. The version is {{ tester_paramiko.stdout }}
+
+    # The tester connects to the node names that it reads from the cluster.
+    - name: Resolve the node names to the public addresses
+      become: true
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} SAPHanaSR-tester nodes"
+        block: |
+          {% for node in groups['hana'] %}
+          {{ hostvars[node].ansible_host }} {{ hostvars[node].ansible_facts.hostname }}
+          {% endfor %}
+
+    - name: Add the host key of each node name to known_hosts
+      ansible.builtin.known_hosts:
+        name: "{{ hostvars[item].ansible_facts.hostname }}"
+        key: "{{ hostvars[item].ansible_facts.hostname }} ssh-ed25519 {{ hostvars[item].ansible_facts.ssh_host_key_ed25519_public }}"
+      loop: "{{ groups['hana'] }}"
+
+    # The tester cannot use a key file. The SSH key must be a default key
+    # (~/.ssh/id_*) or a key in the SSH agent.
+    - name: Check SSH and sudo on each node name
+      ansible.builtin.command:
+        cmd: ssh -o BatchMode=yes {{ hostvars[item].ansible_user }}@{{ hostvars[item].ansible_facts.hostname }} sudo -n true
+      loop: "{{ groups['hana'] }}"
+      changed_when: false
+
+    - name: Create the results directory
+      ansible.builtin.file:
+        path: "{{ tester_results_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Write the tester properties
+      ansible.builtin.copy:
+        content: "{{ tester_properties | to_nice_json }}"
+        dest: "{{ tester_results_dir }}/properties.json"
+        mode: '0644'

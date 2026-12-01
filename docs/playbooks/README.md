@@ -556,3 +556,142 @@ The five additional variables all relate to the SAP fencing application
 that needs to be created. At this point, the creation of the fencing
 application is not automated. Follow [these instructions](https://docs.microsoft.com/en-us/azure/virtual-machines/workloads/sap/high-availability-guide-suse-pacemaker#create-azure-fence-agent-stonith-device)
 to create the fencing application.
+
+## saphanasr-tester-prepare
+
+Target hosts:
+
+* hana
+* localhost
+
+Variables:
+
+* tester_install_method
+* tester_git_repo
+* tester_git_ref
+* tester_src_dir
+* tester_results_dir
+
+Variable Sources:
+
+* ./ansible/playbooks/vars/tester_vars.yaml
+* ./ansible/playbooks/vars/hana_vars.yaml
+
+This playbook is optional and it is not part of the deployment. It prepares
+a deployed cluster and the runner for
+[SAPHanaSR-tester](https://github.com/SUSE/SAPHanaSR/tree/main/test).
+The runner is `localhost`, the machine that runs `qesap.py`. The playbook
+only supports a SAPHanaSR-angi scale-up cluster with two nodes.
+
+On the cluster, the playbook sets `AUTOMATED_REGISTER=true` on the
+SAPHanaController resource. The tester cases expect that the cluster
+registers the old primary after a takeover. The deployment sets this
+parameter to `false`. Thus, do not use a prepared cluster for tests that
+register the old primary manually.
+
+On the runner, the playbook does these steps:
+
+* It installs the tester. The variable `tester_install_method` selects how:
+  * `package` (default): zypper installs the packages `SAPHanaSR-tester` and
+    `python3-paramiko`.
+  * `source`: git gets the commit `tester_git_ref` of `tester_git_repo` into
+    `tester_src_dir`. The playbook copies the files to the paths of the
+    package. zypper installs `python3-paramiko`.
+  * `none`: the playbook installs nothing. The tester and paramiko must be
+    installed.
+* It makes sure that the paramiko version of the system Python is 3.4 or
+  newer. This is a requirement of the tester.
+* It adds one block to `/etc/hosts` that resolves the hostname of each node
+  to its public address. The tester connects to these hostnames.
+* It adds the ed25519 host key of each node to `~/.ssh/known_hosts`.
+* It makes sure that SSH and `sudo` without a password work on each node.
+* It writes the tester properties to `tester_results_dir`/properties.json.
+
+Requirements on the runner:
+
+* The user can become root without a password. The installation and the
+  change of `/etc/hosts` need root.
+* The SSH key of the deployment is a default key (`~/.ssh/id_*`) or a key in
+  the SSH agent. The tester cannot use a key file.
+
+## saphanasr-tester-cleanup
+
+Target hosts:
+
+* hana (only to get the hostnames)
+* localhost
+
+Variables:
+
+* tester_install_method
+* tester_src_dir
+
+Variable Sources:
+
+* ./ansible/playbooks/vars/tester_vars.yaml
+
+This playbook removes the changes of `saphanasr-tester-prepare` on the
+runner: the block in `/etc/hosts`, the entries in `~/.ssh/known_hosts` and
+the tester. Use the same `tester_install_method` as for the prepare
+playbook. The package `python3-paramiko` stays installed.
+
+The playbook does not change the cluster. `AUTOMATED_REGISTER` stays `true`.
+Run the playbook before the cluster is destroyed, because it gets the
+hostnames from the nodes.
+
+## saphanasr-tester-run
+
+Target hosts:
+
+* hana (only to get the hostnames)
+* localhost
+
+Variables:
+
+* tester_tests_dir
+* tester_suite
+* tester_cases
+* tester_case_timeout
+* tester_pause
+* tester_stop_on_fail
+* tester_results_dir
+
+Variable Sources:
+
+* ./ansible/playbooks/vars/tester_vars.yaml
+
+This playbook runs SAPHanaSR-tester cases against the cluster. Run
+`saphanasr-tester-prepare` before it.
+
+`tester_cases` is a list of case names with a comma between them. The
+playbook runs the cases in this sequence, one `SAPHanaSR-testCluster` call
+for each case. The default list has the cases that do not fence a node. A
+case that runs longer than `tester_case_timeout` seconds is stopped and
+failed. When `tester_stop_on_fail` is `true`, the playbook does not run the
+cases that come after a failed case.
+
+The playbook writes these files to `tester_results_dir`:
+
+* `<case>.log`: the log of the tester.
+* `<case>.json`: the result of the tester, with all the steps.
+* `junit-saphanasr-tester.xml`: one JUnit test case for each case, with the
+  result passed, failed or skipped.
+
+The playbook fails at the end if a case failed. The files are complete
+before this failure.
+
+The tester playbooks are not part of the `create` sequence. Add them as a
+different sequence to a conf.yaml with `apiver: 4`:
+
+```yaml
+ansible:
+  sequences:
+    tester:
+      - saphanasr-tester-prepare.yaml
+      - saphanasr-tester-run.yaml -e tester_cases=nop,kill_prim_inst
+    tester_cleanup:
+      - saphanasr-tester-cleanup.yaml
+```
+
+Then run `qesap.py -c conf.yaml -b <repo> ansible -s tester` after the
+deployment.

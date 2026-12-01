@@ -1,0 +1,32 @@
+---
+- name: SAPHanaSR-tester run - get the node names
+  hosts: hana
+  gather_subset: min
+
+- name: SAPHanaSR-tester run - runner
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/vars/tester_vars.yaml"
+  vars:
+    tester_case_list: "{{ tester_cases.split(',') }}"
+    tester_nodes: "{{ groups['hana'] | map('extract', hostvars, ['ansible_facts', 'hostname']) | join(' ') }}"
+    # tester_rc has the return code of each case that ran.
+    tester_failed: "{{ tester_rc | default({}) | dict2items | selectattr('value', 'ne', 0) | map(attribute='key') | list }}"
+  tasks:
+    - name: Run the cases
+      ansible.builtin.include_tasks: ./tasks/saphanasr-tester-case.yaml
+      loop: "{{ tester_case_list }}"
+      loop_control:
+        loop_var: tester_case
+
+    - name: Write the JUnit report
+      ansible.builtin.template:
+        src: junit-saphanasr-tester.xml.j2
+        dest: "{{ tester_results_dir }}/junit-saphanasr-tester.xml"
+        mode: '0644'
+
+    - name: Fail if a case failed
+      ansible.builtin.assert:
+        that: tester_failed | length == 0
+        fail_msg: "Failed cases: {{ tester_failed | join(', ') }}. The logs are in {{ tester_results_dir }}"

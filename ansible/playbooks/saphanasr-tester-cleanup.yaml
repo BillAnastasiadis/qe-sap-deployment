@@ -1,0 +1,48 @@
+---
+# This playbook only removes the changes of saphanasr-tester-prepare.yaml on
+# the runner. It does not change the cluster.
+- name: SAPHanaSR-tester cleanup - get the node names
+  hosts: hana
+  gather_subset: min
+
+- name: SAPHanaSR-tester cleanup - runner
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/vars/tester_vars.yaml"
+  tasks:
+    - name: Remove the node names from /etc/hosts
+      become: true
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} SAPHanaSR-tester nodes"
+        state: absent
+
+    - name: Remove the node names from known_hosts
+      ansible.builtin.known_hosts:
+        name: "{{ hostvars[item].ansible_facts.hostname }}"
+        state: absent
+      loop: "{{ groups['hana'] }}"
+
+    - name: Remove the tester package
+      become: true
+      community.general.zypper:
+        name: SAPHanaSR-tester
+        state: absent
+      when: tester_install_method == 'package'
+
+    - name: Remove the tester installed from the source
+      become: true
+      when: tester_install_method == 'source'
+      block:
+        - name: Find the tester files in /usr/bin
+          ansible.builtin.find:
+            paths: /usr/bin
+            patterns: ['SAPHanaSR-test*', 'SAPHanaSR-checkJson', 'cs_ssh', 'sct_test_*']
+          register: tester_bin
+
+        - name: Remove the tester files
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: "{{ [tester_src_dir, '/usr/lib/SAPHanaSR-tester', '/usr/share/SAPHanaSR-tester'] + tester_bin.files | map(attribute='path') | list }}"

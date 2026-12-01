@@ -1,0 +1,24 @@
+---
+# Variables of the saphanasr-tester-*.yaml playbooks.
+# Change a value with '-e <name>=<value>' in the playbook line of conf.yaml.
+
+# How to install SAPHanaSR-tester on the runner: package, source or none.
+tester_install_method: package
+# The 'source' method installs this commit (SAPHanaSR-tester 3.1.0).
+tester_git_repo: https://github.com/SUSE/SAPHanaSR.git
+tester_git_ref: 4d607ef96d8b5197dfea030f851ecf593d049598
+tester_src_dir: /usr/local/src/SAPHanaSR
+# The properties file and all the result files are in this directory.
+tester_results_dir: /tmp/saphanasr-tester-results
+
+# The cases to run, in this sequence. Each case is a file
+# <tester_tests_dir>/<tester_suite>/<case>.json.
+tester_tests_dir: /usr/share/SAPHanaSR-tester/json
+tester_suite: angi-ScaleUp
+tester_cases: nop,kill_secn_inst,kill_prim_inst,kill_secn_indexserver,kill_prim_indexserver,standby_secn_node,standby_prim_node
+# Maximum time for one case, in seconds.
+tester_case_timeout: 3600
+# Time between two cases, in seconds.
+tester_pause: 120
+# Do not run the remaining cases after a failed case.
+tester_stop_on_fail: true
