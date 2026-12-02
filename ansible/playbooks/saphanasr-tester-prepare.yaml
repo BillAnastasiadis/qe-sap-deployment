@@ -144,6 +144,11 @@
       instNo: "{{ sap_hana_install_instance_number }}"
       mstResource: "mst_SAPHanaCtl_{{ tester_hana }}"
       clnResource: "cln_SAPHanaTpg_{{ tester_hana }}"
+    # The options of saphanasr-tester-run that only the inventory knows.
+    tester_runner:
+      nodes: "{{ groups['hana'] | map('extract', hostvars, ['ansible_facts', 'hostname']) | list }}"
+      user: "{{ hostvars[groups['hana'][0]].ansible_user }}"
+      sudo: true
   tasks:
     # The tester starts with '#!/usr/bin/python3'. Thus paramiko must be a
     # package of the system Python, not a module of a virtual environment.
@@ -201,6 +206,13 @@
         that: tester_paramiko.stdout is version('3.4', '>=')
         fail_msg: SAPHanaSR-tester needs paramiko 3.4 or newer. The version is {{ tester_paramiko.stdout }}
 
+    - name: Install the script that runs the tester cases
+      become: true
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/saphanasr_tester/saphanasr_tester_run.py"
+        dest: /usr/local/bin/saphanasr-tester-run
+        mode: '0755'
+
     # The tester connects to the node names that it reads from the cluster.
     - name: Resolve the node names to the public addresses
       become: true
@@ -236,4 +248,10 @@
       ansible.builtin.copy:
         content: "{{ tester_properties | to_nice_json }}"
         dest: "{{ tester_results_dir }}/properties.json"
+        mode: '0644'
+
+    - name: Write the config file of saphanasr-tester-run
+      ansible.builtin.copy:
+        content: "{{ tester_runner | to_nice_json }}"
+        dest: "{{ tester_results_dir }}/runner.json"
         mode: '0644'

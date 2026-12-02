@@ -24,6 +24,12 @@
         state: absent
       loop: "{{ groups['hana'] }}"
 
+    - name: Remove the script that runs the tester cases
+      become: true
+      ansible.builtin.file:
+        path: /usr/local/bin/saphanasr-tester-run
+        state: absent
+
     - name: Remove the tester package
       become: true
       community.general.zypper:

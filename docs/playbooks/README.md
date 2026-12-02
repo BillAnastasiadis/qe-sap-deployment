@@ -628,11 +628,17 @@ On the runner, the playbook does these steps:
     installed.
 * It makes sure that the paramiko version of the system Python is 3.4 or
   newer. This is a requirement of the tester.
+* It installs the script `scripts/saphanasr_tester/saphanasr_tester_run.py`
+  as `/usr/local/bin/saphanasr-tester-run`. This script runs the tester
+  cases.
 * It adds one block to `/etc/hosts` that resolves the hostname of each node
   to its public address. The tester connects to these hostnames.
 * It adds the ed25519 host key of each node to `~/.ssh/known_hosts`.
 * It makes sure that SSH and `sudo` without a password work on each node.
 * It writes the tester properties to `tester_results_dir`/properties.json.
+* It writes the config file of `saphanasr-tester-run` to
+  `tester_results_dir`/runner.json: the hostnames of the nodes, the SSH user
+  and the use of `sudo`.
 
 Requirements on the runner:
 
@@ -658,71 +664,44 @@ Variable Sources:
 * ./ansible/playbooks/vars/tester_vars.yaml
 
 This playbook removes the changes of `saphanasr-tester-prepare` on the
-runner: the block in `/etc/hosts`, the entries in `~/.ssh/known_hosts` and
-the tester. Use the same `tester_install_method` as for the prepare
-playbook. The package `python3-paramiko` stays installed.
+runner: the block in `/etc/hosts`, the entries in `~/.ssh/known_hosts`, the
+script `saphanasr-tester-run` and the tester. Use the same
+`tester_install_method` as for the prepare playbook. The package
+`python3-paramiko` stays installed.
 
 The playbook does not change the cluster. `AUTOMATED_REGISTER` stays `true`,
 and `action_on_lost` and the changes of the progressive variant stay.
 Run the playbook before the cluster is destroyed, because it gets the
 hostnames from the nodes.
 
-## saphanasr-tester-run
+## Run the SAPHanaSR-tester cases
 
-Target hosts:
+No playbook runs the tester cases. The script
+[saphanasr_tester_run.py](../../scripts/saphanasr_tester/README.md) runs
+them. `saphanasr-tester-prepare` installs the script on the runner as
+`saphanasr-tester-run` and writes its config file. The README of the script
+describes the options, the result files and the exit codes.
 
-* hana (only to get the hostnames)
-* localhost
-
-Variables:
-
-* tester_tests_dir
-* tester_suite
-* tester_cases
-* tester_case_timeout
-* tester_pause
-* tester_stop_on_fail
-* tester_results_dir
-
-Variable Sources:
-
-* ./ansible/playbooks/vars/tester_vars.yaml
-
-This playbook runs SAPHanaSR-tester cases against the cluster. Run
-`saphanasr-tester-prepare` before it.
-
-`tester_cases` is a list of case names with a comma between them. The
-playbook runs the cases in this sequence, one `SAPHanaSR-testCluster` call
-for each case. The default list has the cases that do not fence a node. It
-is for the conservative variant. For a cluster that was prepared with
-`tester_variant=progressive`, give the cases of that variant, for example
-`nop,kill_prim_inst_fencing`. A
-case that runs longer than `tester_case_timeout` seconds is stopped and
-failed. When `tester_stop_on_fail` is `true`, the playbook does not run the
-cases that come after a failed case.
-
-The playbook writes these files to `tester_results_dir`:
-
-* `<case>.log`: the log of the tester.
-* `<case>.json`: the result of the tester, with all the steps.
-* `junit-saphanasr-tester.xml`: one JUnit test case for each case, with the
-  result passed, failed or skipped.
-
-The playbook fails at the end if a case failed. The files are complete
-before this failure.
-
-The tester playbooks are not part of the `create` sequence. Add them as a
-different sequence to a conf.yaml with `apiver: 4`:
+The tester playbooks are not part of the `create` sequence. Add them as
+different sequences to a conf.yaml with `apiver: 4`:
 
 ```yaml
 ansible:
   sequences:
     tester:
       - saphanasr-tester-prepare.yaml
-      - saphanasr-tester-run.yaml -e tester_cases=nop,kill_prim_inst
     tester_cleanup:
       - saphanasr-tester-cleanup.yaml
 ```
 
-Then run `qesap.py -c conf.yaml -b <repo> ansible -s tester` after the
-deployment.
+After the deployment, prepare the cluster and the runner. Then run the
+cases:
+
+```shell
+qesap.py -c conf.yaml -b <repo> ansible -s tester
+saphanasr-tester-run --config /tmp/saphanasr-tester-results/runner.json --cases nop,kill_prim_inst
+```
+
+The cases must agree with the variant that the prepare playbook set in the
+cluster. For a cluster that was prepared with `tester_variant=progressive`,
+give the cases of that variant, for example `nop,kill_prim_inst_fencing`.

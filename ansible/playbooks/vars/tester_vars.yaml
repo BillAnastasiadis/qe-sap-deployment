@@ -19,17 +19,3 @@ tester_variant: conservative
 # Progressive variant without SBD: the time between the boot of a node and
 # the start of pacemaker, in seconds.
 tester_start_delay: 180
-
-# The cases to run, in this sequence. Each case is a file
-# <tester_tests_dir>/<tester_suite>/<case>.json.
-# The default list is for the conservative variant. The progressive variant
-# needs the '*_fencing' cases, for example nop,kill_prim_inst_fencing.
-tester_tests_dir: /usr/share/SAPHanaSR-tester/json
-tester_suite: angi-ScaleUp
-tester_cases: nop,kill_secn_inst,kill_prim_inst,kill_secn_indexserver,kill_prim_indexserver,standby_secn_node,standby_prim_node
-# Maximum time for one case, in seconds.
-tester_case_timeout: 3600
-# Time between two cases, in seconds.
-tester_pause: 120
-# Do not run the remaining cases after a failed case.
-tester_stop_on_fail: true
