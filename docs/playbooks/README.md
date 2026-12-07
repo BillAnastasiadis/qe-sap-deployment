@@ -628,15 +628,12 @@ On the runner, the playbook does these steps:
     installed.
 * It makes sure that the paramiko version of the system Python is 3.4 or
   newer. This is a requirement of the tester.
-* It installs the script `scripts/saphanasr_tester/saphanasr_tester_run.py`
-  as `/usr/local/bin/saphanasr-tester-run`. This script runs the tester
-  cases.
 * It adds one block to `/etc/hosts` that resolves the hostname of each node
   to its public address. The tester connects to these hostnames.
 * It adds the ed25519 host key of each node to `~/.ssh/known_hosts`.
 * It makes sure that SSH and `sudo` without a password work on each node.
 * It writes the tester properties to `tester_results_dir`/properties.json.
-* It writes the config file of `saphanasr-tester-run` to
+* It writes the config file of the script `saphanasr_tester_run.py` to
   `tester_results_dir`/runner.json: the hostnames of the nodes, the SSH user
   and the use of `sudo`.
 
@@ -664,10 +661,9 @@ Variable Sources:
 * ./ansible/playbooks/vars/tester_vars.yaml
 
 This playbook removes the changes of `saphanasr-tester-prepare` on the
-runner: the block in `/etc/hosts`, the entries in `~/.ssh/known_hosts`, the
-script `saphanasr-tester-run` and the tester. Use the same
-`tester_install_method` as for the prepare playbook. The package
-`python3-paramiko` stays installed.
+runner: the block in `/etc/hosts`, the entries in `~/.ssh/known_hosts` and
+the tester. Use the same `tester_install_method` as for the prepare
+playbook. The package `python3-paramiko` stays installed.
 
 The playbook does not change the cluster. `AUTOMATED_REGISTER` stays `true`,
 and `action_on_lost` and the changes of the progressive variant stay.
@@ -677,9 +673,10 @@ hostnames from the nodes.
 ## Run the SAPHanaSR-tester cases
 
 No playbook runs the tester cases. The script
-[saphanasr_tester_run.py](../../scripts/saphanasr_tester/README.md) runs
-them. `saphanasr-tester-prepare` installs the script on the runner as
-`saphanasr-tester-run` and writes its config file. The README of the script
+[saphanasr_tester_run.py](https://github.com/os-autoinst/os-autoinst-distri-opensuse/tree/master/data/sles4sap/saphanasr_tester)
+runs them. The script is not part of this repository: it is in the
+os-autoinst-distri-opensuse repository. Copy it to the runner.
+`saphanasr-tester-prepare` writes its config file. The README of the script
 describes the options, the result files and the exit codes.
 
 The tester playbooks are not part of the `create` sequence. Add them as
@@ -699,7 +696,7 @@ cases:
 
 ```shell
 qesap.py -c conf.yaml -b <repo> ansible -s tester
-saphanasr-tester-run --config /tmp/saphanasr-tester-results/runner.json --cases nop,kill_prim_inst
+./saphanasr_tester_run.py --config /tmp/saphanasr-tester-results/runner.json --cases nop,kill_prim_inst
 ```
 
 The cases must agree with the variant that the prepare playbook set in the
