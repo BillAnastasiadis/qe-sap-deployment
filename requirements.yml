@@ -1,10 +1,14 @@
 ---
 collections:
-  - name: community.crypto
+  - name: https://github.com/ansible-collections/community.crypto.git
+    type: git
     version: 2.15.1
-  - name: ansible.posix
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
     version: 1.5.4
-  - name: community.general
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
     version: 9.5.12
-  - name: community.sap_install
+  - name: https://github.com/sap-linuxlab/community.sap_install.git
+    type: git
     version: 1.7.1
