@@ -604,6 +604,9 @@ of the cluster:
     A `pacemaker.timer` starts Pacemaker `tester_start_delay` seconds (default
     `180`) after the boot. Thus a fenced node cannot join the cluster again
     before the fencing is complete and the other node is promoted.
+  * On a cluster with SBD, it does not change the start of the cluster.
+    `SBD_DELAY_START` in `/etc/sysconfig/sbd` gives the same protection. The
+    playbook fails if the value on a node is not `yes` or a number of seconds.
 
 For the two variants, the playbook sets `action_on_lost` for the `susChkSrv`
 hook in `global.ini` on each node: `stop` for the conservative variant and

@@ -87,6 +87,7 @@
 
                   [Timer]
                   OnBootSec={{ tester_start_delay }}
+                  AccuracySec=1
                   Unit=pacemaker.service
 
                   [Install]
@@ -105,6 +106,23 @@
               loop:
                 - pacemaker.service
                 - corosync.service
+
+        # crmsh sets SBD_DELAY_START when it creates a cluster with SBD on a
+        # virtual machine. The playbook does not set it: it only checks it.
+        - name: Check the SBD start delay
+          when: tester_crm_config.stdout is search('stonith:(external/sbd|fence_sbd)')
+          block:
+            - name: Get the SBD start delay
+              ansible.builtin.command:
+                cmd: grep '^SBD_DELAY_START=' /etc/sysconfig/sbd
+              register: tester_sbd_delay
+              changed_when: false
+              failed_when: false
+
+            - name: Assert that SBD delays its start
+              ansible.builtin.assert:
+                that: tester_sbd_delay.stdout is match('SBD_DELAY_START="?(yes|[1-9][0-9]*)"?$')
+                fail_msg: The progressive variant needs SBD_DELAY_START with 'yes' or a number of seconds. This node has '{{ tester_sbd_delay.stdout }}'
 
     # The deployment does not set an action for the susChkSrv hook. Without an
     # action, HANA starts a lost indexserver again on the same node and there
